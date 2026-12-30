@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import {legacyDefaultState as defaultState,slots,publicState,rankedSlots,activeOffers,reconcileWaitlist,messageQueue,messageText,zonedStart,internationalPhone,normalizeState,waitView} from "../lib/salon.ts";
+import type {Booking,WaitEntry} from "../lib/salon.ts";
+const now=new Date("2026-12-29T08:00:00Z"),date="2026-12-30",s=structuredClone(defaultState),st=s.staff[0],gel=s.services[0];
+function request(id:string,created:string):WaitEntry{return {id,token:"private-token-"+id,name:"Example "+id,email:id+"@example.test",phone:"+34000000000",lang:"es",services:[gel.id],staffId:st.id,from:date,until:date,period:"am",whatsappOptIn:true,created,status:"waiting"}}
+const booking:Booking={id:"book",code:"EXAMPLE",token:"private-book-token",staffId:st.id,date,start:540,end:585,busyEnd:600,services:[gel],price:25,name:"Example",email:"private@example.test",phone:"+34000000000",notes:"private customer preferences",status:"confirmed",created:now.toISOString(),whatsappOptIn:true,lang:"es"};
+s.bookings.push(booking);s.blocks.push({id:"closed",staffId:st.id,date,start:600,end:780,reason:"private reason"});s.waitlist.push(request("first","2026-12-29T07:00:00Z"),request("second","2026-12-29T07:01:00Z"));
+assert.equal(reconcileWaitlist(s,now),false);assert.equal(s.waitlist[0].status,"waiting");
+booking.status="cancelled";assert(reconcileWaitlist(s,now));assert.equal(s.waitlist[0].status,"offered");assert.equal(s.waitlist[0].offer?.start,540);assert.equal(s.waitlist[0].offer?.busyEnd,600);assert.equal(s.waitlist[1].status,"waiting");
+assert.equal(slots(s,st,date,[gel],undefined,now).includes(540),false);
+assert.equal(slots(s,st,date,[gel],undefined,now,"first").includes(540),true);
+assert.equal(slots(publicState(s,now),st,date,[gel],undefined,now).includes(540),false);
+const p=JSON.stringify(publicState(s,now));for(const word of ["private-token","private-book-token","@example.test","customerNotes","sentMessages","private reason","waitlist","whatsappOptIn"])assert(!p.includes(word),word);
+assert(!JSON.stringify(waitView(s.waitlist[0],s)).includes("@example.test"));
+const queue=messageQueue(s,now);assert.equal(queue.length,1);assert.equal(queue[0].kind,"offer");assert(queue[0].due);assert(messageText(queue[0],s,"https://example.test/").includes("#wait=private-token-first"));assert(messageText(queue[0],s,"https://example.test/").includes("Hola"));
+s.sentMessages[queue[0].key]=now.toISOString();assert.equal(messageQueue(s,now)[0].sentAt,now.toISOString());
+const expired=new Date(now.getTime()+2*3600000+1000);assert(reconcileWaitlist(s,expired));assert.equal(s.waitlist[0].status,"expired");assert.equal(s.waitlist[1].status,"offered");assert.equal(activeOffers(s,expired).length,1);assert.equal(s.waitlist[1].offer?.start,540);assert(!messageQueue(s,expired)[0].sentAt);
+s.waitlist[1].status="booked";booking.status="confirmed";assert(!slots(s,st,date,[gel],undefined,now).includes(540));
+const near=new Date("2026-12-29T10:00:00Z");assert(messageQueue(s,near).some(m=>m.kind==="reminder"&&m.due));booking.whatsappOptIn=false;assert(!messageQueue(s,near).some(m=>m.kind==="reminder"));
+const clean=structuredClone(defaultState);clean.bookings.push({...booking,status:"confirmed",date,start:600,end:645,busyEnd:660});
+const recommended=rankedSlots(clean,[gel.id],st.id,date,1,now);assert(recommended.length>0);assert(slots(clean,st,date,[gel],undefined,now).includes(recommended[0].start));const top=recommended[0];assert(top.start===540||top.start===660||top.start===720||top.start===840||top.start===1020);
+assert(internationalPhone("+34 600 123 456"));assert(!internationalPhone("600123456"));
+assert.equal(new Date(zonedStart("2027-01-05",540,"Europe/Madrid")).toISOString(),"2027-01-05T08:00:00.000Z");
+assert.equal(new Date(zonedStart("2027-07-05",540,"Europe/Madrid")).toISOString(),"2027-07-05T07:00:00.000Z");
+const legacy=normalizeState({...defaultState,waitlist:undefined,customerNotes:undefined,sentMessages:undefined} as any);assert.deepEqual(legacy.waitlist,[]);
+console.log("Passed: queue FIFO, released slot matching, hold conflict protection, expiry and next request, customer privacy, message consent and due timing, sent state, smart slot validity, DST, legacy data.");

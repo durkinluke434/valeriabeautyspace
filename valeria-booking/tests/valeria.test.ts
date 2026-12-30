@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import {defaultState,legacyDefaultState,configureValeria,bookable,hasStartingPrice,slots,nextSlots,rankedSlots,publicState,type Booking} from "../lib/salon.ts";
+const s=structuredClone(defaultState), st=s.staff[0], active=s.services.filter(x=>x.active), bookables=active.filter(bookable);
+assert.equal(s.name,"Valeria Beauty Space");assert.equal(s.timezone,"Europe/Madrid");assert.equal(s.currency,"EUR");
+assert.equal(st.name,"Valeria");assert.deepEqual(st.days,[1,2,3,4,5]);assert.deepEqual([st.start,st.end,st.buffer],[600,1080,0]);assert.equal(st.lunchStart,st.lunchEnd);
+assert.equal(active.length,26);assert.equal(bookables.length,25);assert.equal(active.filter(x=>x.priceMode==="from").length,5);assert(bookables.every(x=>x.durationProvisional&&x.duration>=15&&x.es));
+const prices=[35,35,45,55,8,3,0,45,45,15,7,7,18,15,30,18,40,20,20,40,30,25,50,50,20,15];assert.deepEqual(active.map(x=>x.price),prices);
+const art=active.find(x=>x.priceMode==="consultation")!, manicure=active[0], gel=active[2], now=new Date("2026-12-29T08:00:00Z"),date="2026-12-30";
+assert(!bookable(art));assert.equal(slots(s,st,date,[art,manicure],undefined,now).length,0);assert.equal(nextSlots(s,[art.id],"any",now).length,0);assert.equal(rankedSlots(s,[art.id],"any",date,1,now).length,0);
+assert(hasStartingPrice([manicure,gel]));assert(!hasStartingPrice([manicure]));assert(slots(s,st,date,[manicure],undefined,now).includes(600));assert(slots(s,st,date,[manicure],undefined,now).includes(1020));assert(slots(s,st,date,[manicure],undefined,now).includes(1035));assert(!slots(s,st,date,[manicure],undefined,now).includes(1050));assert.equal(slots(s,st,"2027-01-02",[manicure],undefined,now).length,0);
+const b:Booking={id:"old-booking",code:"EX",token:"test",staffId:legacyDefaultState.staff[0].id,date,start:600,end:645,busyEnd:660,services:[legacyDefaultState.services[0]],price:25,name:"Example",phone:"1234567",email:"example@example.test",notes:"",status:"confirmed",created:now.toISOString()};
+const legacy=structuredClone(legacyDefaultState);legacy.bookings.push(b);legacy.blocks.push({id:"old-block",staffId:b.staffId,date,start:720,end:780,reason:"test"});legacy.customerNotes["example@example.test"]="test";
+const updated=configureValeria(legacy,now);assert.equal(updated.staff[0].id,b.staffId);assert.deepEqual(updated.bookings,[{...b,busyEnd:b.end}]);assert.deepEqual(updated.blocks,legacy.blocks);assert.deepEqual(updated.customerNotes,legacy.customerNotes);assert(slots(updated,updated.staff[0],date,[manicure],undefined,now).includes(645));assert(slots(updated,updated.staff[0],date,[manicure],undefined,now).includes(660));assert(!slots(updated,updated.staff[0],date,[manicure],undefined,now).includes(720));
+updated.services[0].price=36;assert.equal(configureValeria(updated).services[0].price,36);assert.equal(publicState(updated).services.filter(x=>x.active).length,26);
+console.log("Passed: 26 catalogue entries, supplied prices, 5 starting prices, consultation excluded, opening hours/buffer/weekend rules, one-time migration, retained bookings/blocks/notes and later edits.");

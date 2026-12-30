@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "valeria-booking",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-05-15",
+  // Staging runs on the workers.dev address. Protect it with Cloudflare Access straight after the first deploy.
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/admin/api", "/admin/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "valeria-booking",
+      // Replace with the ID printed by: npx wrangler d1 create valeria-booking --jurisdiction eu
+      "database_id": "00000000-0000-4000-8000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Per visitor IP address, per minute.
+  "ratelimits": [
+    { "name": "WRITE_LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "BOOK_LIMIT", "namespace_id": "4102", "simple": { "limit": 5, "period": 60 } }
+  ],
+  // Expires waiting list holds and offers freed slots to the next person, even when nobody is on the site.
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "observability": { "enabled": true }
+}
