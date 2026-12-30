@@ -17,7 +17,7 @@
       "binding": "DB",
       "database_name": "valeria-booking",
       // Replace with the ID printed by: npx wrangler d1 create valeria-booking --jurisdiction eu
-      "database_id": "00000000-0000-4000-8000-000000000000",
+      "database_id": "7512c907-c46c-4f58-aae3-f2db2e5d1be6",
       "migrations_dir": "migrations"
     }
   ],
