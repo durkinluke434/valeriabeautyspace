@@ -54,7 +54,7 @@ Use made-up customers only at this stage.
 
 ## Going public
 
-Do not do this until the privacy notice, processor agreement, client deletion and Turnstile are finished.
+Do not do this until the legal details are complete and reviewed, the processor agreement is signed, and Turnstile is on.
 
 1. Create a fresh EU database so no test bookings carry over, and update `database_id`.
 2. Add the custom domain to the Worker and set `"workers_dev": false`.
@@ -94,10 +94,18 @@ Backups contain personal data. The `backups` folder is excluded from Git.
 - `STAFF_ACCESS`: extra staff who see only their own diary, as JSON of email to technician ID, such as `{"ana@example.com":"TECHNICIAN_ID"}`. They also need to be allowed in Access.
 - `SALON_WA_*`: automatic WhatsApp sending. It is off, and still needs a Meta business account, approved templates and something to call `/api/notifications/run`.
 
+## Privacy features
+
+- `/privacidad` and `/aviso-legal`, in Spanish and English. Their business details come from Settings > Legal details and privacy in the dashboard. Have a Spanish data protection adviser review the text in `src/legal.tsx`.
+- Client data is deleted automatically after a set period (two years by default, changeable in the same place). This runs once a night, between 03:00 and 03:15 UTC.
+- One client can be downloaded or deleted from Customers, or deleted by email in Settings. Point-in-time backups keep deleted data for up to 30 more days. Delete old `.sql` and `.json` copies yourself.
+
+## Bot check (Cloudflare Turnstile)
+
+Off until both keys exist. Create a widget in the Cloudflare dashboard under Turnstile for the site's hostname, then add two Worker **Secrets** (not Build variables): `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET`. Add the custom domain to the widget before going public. If the check cannot be verified, the booking is refused.
+
 ## Not finished yet
 
-- Privacy notice and legal notice pages, and a link to them on the booking and waiting list forms
-- Deleting or anonymising one client, and automatic deletion after a set period
-- Turnstile bot check
 - Automatic reminders: Valeria currently sends them by hand from the WhatsApp page
+- Correcting a client's contact details in the dashboard (cancel and rebook for now)
 - Changing working hours does not warn about existing appointments that fall outside them

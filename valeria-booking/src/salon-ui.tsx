@@ -17,6 +17,10 @@ export const initials=(n:string)=>n.split(" ").map(x=>x[0]).slice(0,2).join("").
 const statuses:Record<string,string>={confirmed:"Confirmada",cancelled:"Cancelada",completed:"Completada","no-show":"No asistió",waiting:"En espera",offered:"Ofrecida",booked:"Reservada",withdrawn:"Retirada",expired:"Caducada"};
 export const statusLabel=(s:string,l:Lang)=>l==="es"?(statuses[s]||s):s.replace("-"," ");
 const errors:Record<string,string>={
+ "The security check failed. Please try again.":"La comprobación de seguridad ha fallado. Inténtalo de nuevo.",
+ "This client has an upcoming appointment. Cancel it first.":"Este cliente tiene una cita pendiente. Cancélala primero.",
+ "Enter a valid email address.":"Introduce un correo válido.",
+ "Choose how long to keep client data.":"Elige cuánto tiempo conservar los datos.",
  "Your session has expired. Reload the page to sign in again.":"Tu sesión ha caducado. Recarga la página para volver a entrar.",
  "Too many requests. Please wait a minute and try again.":"Demasiadas solicitudes. Espera un minuto e inténtalo de nuevo.",
  "Matching appointments are available. Choose an available time instead.":"Hay citas compatibles disponibles. Elige un horario disponible.",
@@ -59,6 +63,6 @@ const errors:Record<string,string>={
  "This message is no longer due.":"El mensaje ya no está pendiente.",
  "Calendar changed. Please retry.":"El calendario ha cambiado. Inténtalo de nuevo.",
 };
-export const errorText=(e:unknown,l:Lang)=>{const s=e instanceof Error?e.message:String(e);return l==="es"?(errors[s]||"Ha ocurrido un error. Inténtalo de nuevo."):s};
+export const errorText=(e:unknown,l:Lang)=>{const s=e instanceof Error?e.message:String(e);if(s.startsWith("Login check: "))return s;return l==="es"?(errors[s]||"Ha ocurrido un error. Inténtalo de nuevo."):s};
 export function TextField({label,...props}:React.InputHTMLAttributes<HTMLInputElement>&{label:string}){return <label className="field"><span>{label}</span><input {...props}/></label>}
 export function Modal({title,children,close,lang="en"}:{title:string;children:React.ReactNode;close:()=>void;lang?:Lang}){React.useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape")close()};document.addEventListener("keydown",onKey);return()=>document.removeEventListener("keydown",onKey)},[close]);return <div className="modal-backdrop" onClick={close}><div role="dialog" aria-modal="true" aria-label={title} className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><h2>{title}</h2><button className="icon-btn" aria-label={lang==="es"?"Cerrar":"Close"} onClick={close}><X size={22}/></button></div>{children}</div></div>}

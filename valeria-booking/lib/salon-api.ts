@@ -1,4 +1,5 @@
 import {type State,publicState,bookingView,uid,slots,overlaps,localNow,addDays,type Staff,type Service,type Booking,type WaitEntry,waitView,activeOffers,internationalPhone,cleanPhone,customerKey,messageQueue,bookable,firstMatchingSlot,zonedStart,type Closure} from "./salon.ts";
+import {RETENTION_CHOICES,eraseCustomer} from "./privacy.ts";
 import {type Identity,type AccessConfig,resolveRole,activeRole,isOperator,isAdminAction,isStaffAction,canAdminAction,canStaffAction,operatorView} from "./permissions.ts";
 import {readStudio,syncedStudio,mutateStudio,CalendarBusy,overlapError} from "./studio-store.ts";
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"}});
@@ -16,7 +17,7 @@ function makeBooking(s:State,staff:Staff,date:string,start:number,sv:Service[],c
  const end=start+sv.reduce((n,x)=>n+x.duration,0),b:Booking={id:uid(),token:uid(),code:uid().slice(0,8).toUpperCase(),staffId:staff.id,date,start,end,busyEnd:end+staff.buffer,services:sv.map(x=>({...x})),price:sv.reduce((n,x)=>n+x.price,0),...c,status:"confirmed",created:new Date().toISOString(),source};s.bookings.push(b);return b
 }
 
-export type SalonDependencies={db:D1Database|undefined;identity:()=>Promise<Identity|null>;access:AccessConfig;limit?:(action:string)=>Promise<boolean>};
+export type SalonDependencies={db:D1Database|undefined;identity:()=>Promise<Identity|null>;access:AccessConfig;limit?:(action:string)=>Promise<boolean>;turnstile?:{siteKey:string;verify:(token:string)=>Promise<boolean>}};
 const PUBLIC_ACTIONS=new Set(["book","join-waitlist","lookup-booking","lookup-waitlist","accept-offer","withdraw-waitlist","cancel-customer","reschedule-options","reschedule-customer"]);
 export function createSalonHandlers(deps:SalonDependencies){
  async function GET(req:Request){try{
@@ -36,7 +37,7 @@ export function createSalonHandlers(deps:SalonDependencies){
   // Never accept bearer booking tokens in query strings (logs/history/referrers).
   if(u.searchParams.has("token"))return fail("Use the secure booking link to manage your appointment.",400);
   if(!deps.db)return fail("The calendar is temporarily unavailable.",503);
-  return json(publicState(await syncedStudio(deps.db,{tokens:[]})));
+  return json({...publicState(await syncedStudio(deps.db,{tokens:[]})),...(deps.turnstile?{turnstileSiteKey:deps.turnstile.siteKey}:{})});
  }catch(e){console.error("Calendar read failed");return fail("The calendar is temporarily unavailable.",503)}}
  async function POST(req:Request){try{
   const origin=req.headers.get("origin");
@@ -53,6 +54,7 @@ export function createSalonHandlers(deps:SalonDependencies){
   if(!PUBLIC_ACTIONS.has(action)&&!isAdminAction(action)&&!isStaffAction(action))return fail("Unknown action.");
   if(!deps.db)return fail("The calendar is temporarily unavailable.",503);
   if(deps.limit&&!await deps.limit(action))return fail("Too many requests. Please wait a minute and try again.",429);
+  if(deps.turnstile&&(action==="book"||action==="join-waitlist")&&!(typeof p.turnstileToken==="string"&&p.turnstileToken.length>0&&p.turnstileToken.length<=2048&&await deps.turnstile.verify(p.turnstileToken)))return fail("The security check failed. Please try again.",403);
   const scope=admin||staffAction?undefined:{tokens:[p.token,p.rebookToken]};
   if(p.action==="lookup-booking")return lookupBooking(await syncedStudio(deps.db,scope),p.token);
   if(p.action==="lookup-waitlist")return lookupWait(await syncedStudio(deps.db,scope),p.token);
@@ -116,6 +118,8 @@ export function createSalonHandlers(deps:SalonDependencies){
  case "admin-staff":{const x:Staff={id:clean(p.id)||uid(),name:clean(p.name),buffer:p.buffer,days:Array.isArray(p.days)?p.days:[],start:p.start,end:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd,active:p.active===true,services:Array.isArray(p.services)?p.services:[]};
  if(!x.name||!int(x.buffer,0,120)||!int(x.start,0,1439)||!int(x.end,1,1440)||x.start>=x.end||!x.days.every(d=>int(d,0,6))||!int(x.lunchStart,0,1440)||!int(x.lunchEnd,0,1440)||x.lunchEnd<x.lunchStart||!x.services.every(id=>s.services.some(y=>y.id===id)))return fail("Enter valid working hours and break settings.");const pos=s.staff.findIndex(y=>y.id===x.id);if(pos<0)s.staff.push(x);else s.staff[pos]=x;return ()=>operatorView(s,role)}
  case "admin-settings":{const name=clean(p.name);if(!name)return fail("Enter a studio name.");s.name=name;return ()=>operatorView(s,role)}
+ case "admin-business":{const email=clean(p.email);if(email&&!isEmail(email))return fail("Enter a valid email address.");if(!RETENTION_CHOICES.includes(p.retentionMonths))return fail("Choose how long to keep client data.");s.business={legalName:clean(p.legalName),taxId:clean(p.taxId,40),address:clean(p.address,300),email};s.retentionMonths=p.retentionMonths;return ()=>operatorView(s,role)}
+ case "admin-erase-customer":{const key=customerKey(clean(p.email)),now=Date.now();if(!key||![...s.bookings,...s.waitlist].some(x=>customerKey(x.email)===key))return fail("Customer not found.",404);if(s.bookings.some(b=>customerKey(b.email)===key&&b.status==="confirmed"&&zonedStart(b.date,b.end,s.timezone)>now))return fail("This client has an upcoming appointment. Cancel it first.",409);eraseCustomer(s,key);return ()=>operatorView(s,role)}
  case "admin-customer-note":{const key=customerKey(clean(p.email));if(!s.bookings.some(b=>customerKey(b.email)===key))return fail("Customer not found.",404);s.customerNotes[key]=clean(p.notes,1000);return ()=>operatorView(s,role)}
  case "admin-withdraw-waitlist":{const w=s.waitlist.find(x=>x.id===p.id);if(!w||!["waiting","offered"].includes(w.status))return fail("This request is no longer active.");w.status="withdrawn";return ()=>operatorView(s,role)}
  case "admin-message-sent":{const m=messageQueue(s).find(x=>x.key===p.key);if(!m||!m.due||m.delivery==="accepted"||m.delivery==="sending")return fail("This message is no longer due.",409);if(p.undo===true)delete s.sentMessages[m.key];else s.sentMessages[m.key]=new Date().toISOString();return ()=>operatorView(s,role)}

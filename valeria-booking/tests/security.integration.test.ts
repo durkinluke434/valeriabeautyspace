@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {generateKeyPair,SignJWT} from "jose";
-import {accessIdentity} from "../lib/access.ts";
+import {accessIdentity,checkAccess} from "../lib/access.ts";
+import {monthsBefore,purgeExpired} from "../lib/privacy.ts";
 import worker from "../worker/index.ts";
 import {getPlatformProxy} from "wrangler";
 import {createSalonHandlers} from "../lib/salon-api.ts";
@@ -33,7 +34,7 @@ const regular=(i:string,staffId=valeria,start=600)=>({action:"book",staffId,date
 const join=(i:string,staffId=valeria)=>({action:"join-waitlist",staffId,from:date,until:date,period:"any",services:[svc.id],...fake(i),whatsappOptIn:true});
 function noPII(data:unknown){const raw=JSON.stringify(data);for(const forbidden of ["PRIVATE NAME","SECRET CUSTOMER NOTE","@example.test","+34000000000","BOOKREF-","customerNotes","sentMessages","deliveryAttempts","bookingToken","waitlist","reason"])assert(!raw.includes(forbidden),"leaked "+forbidden)}
 async function snapshot(){return (await readStudio(db)).state}
-const adminActions=["admin-status","admin-reschedule","admin-block","admin-unblock","admin-service","admin-staff","admin-settings","admin-customer-note","admin-withdraw-waitlist","admin-message-sent","admin-closure","admin-unclosure"];
+const adminActions=["admin-status","admin-reschedule","admin-block","admin-unblock","admin-service","admin-staff","admin-settings","admin-customer-note","admin-withdraw-waitlist","admin-message-sent","admin-closure","admin-unclosure","admin-business","admin-erase-customer"];
 try{
  await test("identity: fail closed with no trusted identity/config, explicitly mapped staff only",()=>{
   assert.equal(resolveRole(null,access).kind,"customer");assert.equal(resolveRole(owner,{ownerEmail:undefined}).kind,"customer");
@@ -41,7 +42,7 @@ try{
   assert.equal(resolveRole(viewer,access).kind,"customer");assert.equal(resolveRole(staffUser,{ownerEmail:owner.email,staffByUserId:"invalid"}).kind,"customer");
   assert.equal(resolveRole({userId:"__proto__",email:"x@y.test"},access).kind,"customer");
  });
- await test("GET admin and every 12 admin POST actions reject anonymous, viewer and mapped staff, including spoofed role",async()=>{
+ await test("GET admin and every admin POST actions reject anonymous, viewer and mapped staff, including spoofed role",async()=>{
   await seed();for(const user of [null,viewer,staffUser,otherUser]){
    const h=handlers(user);assert.equal((await get(h,"?admin=1")).status,403);
    assert.equal((await (await get(h,"?access=1")).json() as any).admin,false);
@@ -79,7 +80,7 @@ try{
  await test("public availability returns exclusively merged anonymous busy intervals; no PII, tokens, status or refs",async()=>{
   const s=fixture(),b=booking("privacy",valeria);s.bookings.push(b);s.blocks.push({id:"private-block",staffId:valeria,date,start:645,end:660,reason:"SECRET CUSTOMER NOTE"});const w=waiting("privacy-hold",valeria,660);s.waitlist.push(w);s.customerNotes[b.email]="PRIVATE NAME";s.sentMessages["test"]="private";await seed(s);
   const response=await get(handlers());assert.equal(response.status,200);assert.equal(response.headers.get("cache-control"),"no-store");const value=await response.json() as any;
-  assert.deepEqual(Object.keys(value).sort(),["busy","currency","name","services","staff","timezone"]);
+  assert.deepEqual(Object.keys(value).sort(),["business","busy","currency","name","retentionMonths","services","staff","timezone"]);
   assert.deepEqual(value.busy,[{staffId:valeria,date,start:600,end:705}]);
   noPII(value);assert(!JSON.stringify(value).includes(b.token));assert(!JSON.stringify(value).includes(w.token));assert(!JSON.stringify(value).includes(b.id));
  });
@@ -243,6 +244,10 @@ try{
   assert.equal(await id(await sign(undefined,{exp:"-1m"})),null);assert.equal(await id(await sign(undefined,{type:"org"})),null);
   assert.equal(await id(await sign(),{}),null);assert.equal(await id(await sign(),{...settings,audience:""}),null);assert.equal(await id(await sign(),{...settings,teamDomain:"evil.test/x.cloudflareaccess.com"}),null);
   assert.equal(await id(undefined,settings,{"cf-access-authenticated-user-email":owner.email}),null);
+  const why=async(token:string|undefined,st:any=settings,h:Record<string,string>={})=>(await checkAccess(new Request(origin+"/admin/api",{headers:{...h,...(token?{"cf-access-jwt-assertion":token}:{})}}),st,async()=>good.publicKey)).problem??"";
+  assert.match(await why(undefined,{}),/ACCESS_TEAM_DOMAIN is not set/);assert.match(await why(undefined,{...settings,audience:" "}),/ACCESS_AUD is not set/);assert.match(await why(undefined),/no Cloudflare login/);
+  assert.match(await why(await sign(undefined,{aud:"other"})),/ACCESS_AUD does not match/);assert.match(await why(await sign(undefined,{iss:"https://evil.cloudflareaccess.com"})),/ACCESS_TEAM_DOMAIN does not match/);assert.match(await why(await sign(undefined,{exp:"-1m"})),/expired/);
+  assert.equal((await id(undefined,settings,{cookie:"a=b; CF_Authorization="+await sign()}))?.email,"owner@example.test");assert.equal(await id(undefined,settings,{cookie:"CF_Authorization="+await sign(evil.privateKey)}),null);
   assert.equal(resolveRole({userId:"b@x.test",email:"b@x.test"},{ownerEmail:"a@x.test, B@x.test"}).kind,"owner");assert.equal(resolveRole({userId:"c",email:"c@x.test"},{ownerEmail:",, "}).kind,"customer");
  });
  await test("deployed routes: faked identity headers never reach staff data on any path",async()=>{
@@ -268,7 +273,39 @@ try{
  });
  await test("scheduled job expires an overdue hold and offers the slot to the next person",async()=>{
   const s=fixture();s.staff[0].end=645;const first=waiting("first",valeria,600),second=waiting("second",valeria,600);first.offer!.offeredAt=new Date(Date.now()-30*86400000).toISOString();second.status="waiting";delete second.offer;s.waitlist.push(first,second);await seed(s);
-  await (worker as any).scheduled({},{DB:db});const w=(await snapshot()).waitlist;assert.equal(w.find(x=>x.id==="first")!.status,"expired");assert.equal(w.find(x=>x.id==="second")!.status,"offered");
+  await (worker as any).scheduled({scheduledTime:Date.UTC(2027,0,1,12)},{DB:db});const w=(await snapshot()).waitlist;assert.equal(w.find(x=>x.id==="first")!.status,"expired");assert.equal(w.find(x=>x.id==="second")!.status,"offered");
+ });
+ await test("privacy: deleting one client removes every trace of them and nothing else",async()=>{
+  const s=fixture(),old=booking("erase",valeria),next=booking("erase",valeria,720),keep=booking("keep",valeria,840),w=waiting("w-erase",other,600);
+  old.id="old";old.date="2026-03-02";old.status="completed";next.id="next";w.email="ERASE@example.test";
+  s.bookings.push(old,next,keep);s.waitlist.push(w);s.customerNotes["erase@example.test"]="x";s.customerNotes[keep.email]="y";s.sentMessages["reminder:old:2026-03-02:600:valerie"]=new Date().toISOString();s.sentMessages["reminder:keep:d:840:valerie"]=new Date().toISOString();s.deliveryAttempts["offer:w-erase:x"]={status:"accepted",at:new Date().toISOString()};
+  await seed(s);const h=handlers(owner),erase=(email:string)=>post(h,{action:"admin-erase-customer",email});
+  assert.equal((await erase("nobody@example.test")).status,404);assert.equal((await erase("")).status,404);
+  assert.equal((await erase("Erase@example.test")).status,409); // upcoming appointment
+  assert.equal((await post(h,{action:"admin-status",id:"next",status:"cancelled"})).status,200);assert.equal((await erase(" Erase@example.test ")).status,200);
+  const dump=JSON.stringify((await db.batch(TABLES.map(t=>db.prepare("SELECT * FROM "+t)))).map(x=>x.results));assert(!/erase|"old"/i.test(dump));
+  const after=await snapshot();assert.deepEqual(after.bookings.map(b=>b.id),["keep"]);assert.deepEqual(after.customerNotes,{[keep.email]:"y"});assert.equal(Object.keys(after.sentMessages).length,1);
+ });
+ await test("privacy: nightly clean-up deletes only clients past the retention period",async()=>{
+  assert.equal(monthsBefore("2028-02-29",24),"2026-02-28");assert.equal(monthsBefore("2027-01-15",12),"2026-01-15");assert.equal(monthsBefore("2027-03-31",1),"2027-02-28");
+  const at=new Date("2027-06-10T03:05:00Z"),make=(id:string,email:string,d:string)=>({...booking(id,valeria,600),email,date:d,status:"completed" as const});
+  const s=fixture();s.bookings.push(make("gone","gone@x.test","2025-06-09"),make("edge","edge@x.test","2025-06-10"),make("regular-old","regular@x.test","2024-01-02"),make("regular-new","regular@x.test","2027-05-03"));
+  const w={...waiting("w-old",other,600),email:"waitold@x.test",from:"2025-01-01",until:"2025-01-02",status:"expired" as const};delete w.offer;s.waitlist.push(w);s.customerNotes["gone@x.test"]="n";s.customerNotes["regular@x.test"]="n";s.sentMessages["reminder:gone:a:b:c"]="t";s.sentMessages["reminder:edge:a:b:c"]="t";
+  await seed(s);const v=(await readStudio(db)).version;assert.equal(await purgeExpired(db,at),2);
+  const a=await readStudio(db);assert.deepEqual(a.state.bookings.map(b=>b.id),["edge","regular-old","regular-new"]);assert.equal(a.state.waitlist.length,0);assert.deepEqual(Object.keys(a.state.customerNotes),["regular@x.test"]);assert.deepEqual(Object.keys(a.state.sentMessages),["reminder:edge:a:b:c"]);assert.equal(a.version,v+1);
+  assert.equal((await db.prepare("SELECT count(*) n FROM calendar WHERE id='booking:gone'").first<{n:number}>())!.n,0);
+  assert.equal(await purgeExpired(db,at),0);assert.equal((await readStudio(db)).version,v+1);
+  assert.equal((await post(handlers(owner),{action:"admin-business",legalName:"L",taxId:"X",address:"A",email:"b@x.test",retentionMonths:60})).status,200);assert.equal(await purgeExpired(db,new Date("2028-06-10T03:05:00Z")),0);
+  assert.equal((await post(handlers(owner),{action:"admin-business",retentionMonths:0})).status,400);assert.equal((await post(handlers(owner),{action:"admin-business",email:"bad",retentionMonths:24})).status,400);
+  const pub=await (await get(handlers())).json() as any;assert.deepEqual(pub.business,{legalName:"L",taxId:"X",address:"A",email:"b@x.test"});assert.equal(pub.retentionMonths,60);
+ });
+ await test("bot check: bookings and waiting list need a valid token when it is on; other actions do not",async()=>{
+  const s=fixture(),b=booking("human",valeria,720);s.bookings.push(b);await seed(s);const seen:string[]=[];
+  const h=createSalonHandlers({db,identity:async()=>null,access:{},turnstile:{siteKey:"site",verify:async t=>{seen.push(t);return t==="good"}}});
+  assert.equal((await (await get(h)).json() as any).turnstileSiteKey,"site");
+  for(const extra of [{},{turnstileToken:""},{turnstileToken:"bad"},{turnstileToken:5},{turnstileToken:"x".repeat(2049)}])assert.equal((await post(h,{...regular("bot"),...extra})).status,403);
+  assert.equal((await post(h,join("bot"))).status,403);assert.deepEqual(seen,["bad"]);
+  assert.equal((await post(h,{...regular("ok"),turnstileToken:"good"})).status,200);assert.equal((await post(h,{action:"cancel-customer",token:b.token})).status,200);
  });
  await test("speed: a booking stays fast and cheap with 5,000 past appointments",async()=>{
   const s=fixture();for(let i=0;i<5000;i++){const start=600+(i%8)*60;s.bookings.push({...booking("old-"+i,valeria,start),date:addDays("2024-01-01",Math.floor(i/8)),status:"completed"})}

@@ -1,3 +1,4 @@
+import {retentionMonths} from "./privacy.ts";
 export type Service={id:string;name:string;es:string;category:string;duration:number;price:number;active:boolean;priceMode?:"fixed"|"from"|"consultation";durationProvisional?:boolean};
 export type Staff={id:string;name:string;buffer:number;days:number[];start:number;end:number;lunchStart:number;lunchEnd:number;active:boolean;services:string[]};
 export type Booking={id:string;code:string;token:string;staffId:string;date:string;start:number;end:number;busyEnd:number;services:Service[];price:number;name:string;email:string;phone:string;notes:string;status:"confirmed"|"cancelled"|"completed"|"no-show";created:string;lang?:"en"|"es";whatsappOptIn?:boolean;source?:string};
@@ -6,9 +7,10 @@ export type Closure={id:string;staffId:string;from:string;until:string;kind:"hol
 export type Offer={offeredAt?:string;staffId:string;date:string;start:number;end:number;busyEnd:number;expires:string;services:Service[];price:number};
 export type WaitEntry={id:string;token:string;name:string;email:string;phone:string;lang:"en"|"es";services:string[];staffId:string;from:string;until:string;period:"any"|"am"|"pm";whatsappOptIn:boolean;created:string;status:"waiting"|"offered"|"booked"|"withdrawn"|"expired";offer?:Offer;bookingToken?:string};
 export type DeliveryAttempt={status:"sending"|"accepted"|"failed"|"uncertain";at:string;providerId?:string};
-export type State={configurationVersion?:number;name:string;timezone:string;currency:string;services:Service[];staff:Staff[];bookings:Booking[];blocks:Block[];closures:Closure[];waitlist:WaitEntry[];customerNotes:Record<string,string>;sentMessages:Record<string,string>;deliveryAttempts:Record<string,DeliveryAttempt>};
+export type Business={legalName:string;taxId:string;address:string;email:string};
+export type State={configurationVersion?:number;business?:Business;retentionMonths?:number;name:string;timezone:string;currency:string;services:Service[];staff:Staff[];bookings:Booking[];blocks:Block[];closures:Closure[];waitlist:WaitEntry[];customerNotes:Record<string,string>;sentMessages:Record<string,string>;deliveryAttempts:Record<string,DeliveryAttempt>};
 export type BusyInterval={staffId:string;date:string;start:number;end:number};
-export type PublicState=Pick<State,"name"|"timezone"|"currency"|"services"|"staff">&{busy:BusyInterval[]};
+export type PublicState=Pick<State,"name"|"timezone"|"currency"|"services"|"staff">&{busy:BusyInterval[];business:Business;retentionMonths:number;turnstileSiteKey?:string};
 export const legacyDefaultState:State={name:"Bloom Studio",timezone:"Europe/Madrid",currency:"EUR",services:[
 {id:"gel",name:"Gel manicure",es:"Manicura semipermanente",category:"Hands",duration:45,price:25,active:true},
 {id:"classic",name:"Classic manicure",es:"Manicura clásica",category:"Hands",duration:30,price:18,active:true},
@@ -102,7 +104,7 @@ export function publicState(s:State,now=new Date()):PublicState{
  const sorted=[...busyIntervals(s,now),...closureBusy].filter(b=>ids.has(b.staffId)&&b.date>=today&&b.date<=addDays(today,90)).sort((a,b)=>a.staffId.localeCompare(b.staffId)||a.date.localeCompare(b.date)||a.start-b.start||a.end-b.end),busy:BusyInterval[]=[];
  // Merge adjacent and overlapping intervals to avoid leaking individual appointment boundaries or types.
  for(const b of sorted){const last=busy.at(-1);if(last&&last.staffId===b.staffId&&last.date===b.date&&b.start<=last.end)last.end=Math.max(last.end,b.end);else busy.push({...b})}
- return {name:s.name,timezone:s.timezone,currency:s.currency,services:publicServices(s.services.filter(x=>x.active)),staff,busy};
+ return {name:s.name,timezone:s.timezone,currency:s.currency,services:publicServices(s.services.filter(x=>x.active)),staff,busy,business:{legalName:s.business?.legalName??"",taxId:s.business?.taxId??"",address:s.business?.address??"",email:s.business?.email??""},retentionMonths:retentionMonths(s)};
 }
 // Capability-protected receipts disclose only the booking's own essential details, not contact PII.
 export function bookingView(b:Booking){return {id:b.id,code:b.code,token:b.token,staffId:b.staffId,date:b.date,start:b.start,end:b.end,services:publicServices(b.services),price:b.price,status:b.status,whatsappOptIn:b.whatsappOptIn===true}}

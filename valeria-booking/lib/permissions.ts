@@ -15,7 +15,7 @@ export function activeRole(r:Role,s:State):Role{return r.kind==="staff"&&!s.staf
 export const ownsStaff=(r:Role,staffId:unknown)=>r.kind==="owner"||(r.kind==="staff"&&staffId===r.staffId);
 export function ownsWait(r:Role,w:WaitEntry){return ownsStaff(r,w.offer?.staffId??w.staffId)}
 // Every admin-* operation is owner-only. Staff operations have a distinct namespace.
-export const OWNER_ACTIONS=new Set(["admin-service","admin-staff","admin-settings","admin-customer-note","admin-status","admin-reschedule","admin-block","admin-unblock","admin-withdraw-waitlist","admin-message-sent","admin-closure","admin-unclosure"]);
+export const OWNER_ACTIONS=new Set(["admin-service","admin-staff","admin-settings","admin-customer-note","admin-status","admin-reschedule","admin-block","admin-unblock","admin-withdraw-waitlist","admin-message-sent","admin-closure","admin-unclosure","admin-business","admin-erase-customer"]);
 export const STAFF_ACTIONS=new Set(["staff-status","staff-reschedule","staff-block","staff-unblock","staff-withdraw-waitlist","staff-message-sent","staff-closure","staff-unclosure"]);
 export const isAdminAction=(action:string)=>OWNER_ACTIONS.has(action);
 export const isStaffAction=(action:string)=>STAFF_ACTIONS.has(action);
